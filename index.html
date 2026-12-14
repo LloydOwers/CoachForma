@@ -20,6 +20,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+ <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-storage-compat.js"></script>
 <script>
 const firebaseConfig={
  apiKey:"AIzaSyAl4mluu3nCCnAmcJSqYUd65zKKyLNbXSw",
@@ -31,7 +32,11 @@ const firebaseConfig={
  measurementId:"G-EV66CTTJLY"
 };
 firebase.initializeApp(firebaseConfig);
-const auth=firebase.auth(),db=firebase.firestore();
+const auth=firebase.auth(),db=firebase.firestore(),storage=firebase.storage();
+let observations=[],availability=[];
+ <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-storage-compat.js"></script>
+ const auth=firebase.auth(),db=firebase.firestore(),storage=firebase.storage();
+let observations=[],availability=[];
 let currentUser=null,currentRole=null,currentCoach=null,selectedCoachID=null,view="dashboard",coaches=[],records=[];
 const $=id=>document.getElementById(id);
 function toast(message){const el=document.createElement("div");el.className="toast";el.textContent=message;$("toastHost").appendChild(el);setTimeout(()=>el.remove(),2800)}
@@ -56,6 +61,15 @@ async function loadWorkspace(){
   records=reflectionSnap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.date||"").localeCompare(a.date||""));coaches=[];
   view="myprofile";
  }
+  const [observationSnap,availabilitySnap]=await Promise.all([
+  db.collection("observations").get(),
+  currentRole==="admin"
+   ?db.collection("availability").get()
+   :db.collection("availability").where("coachUid","==",uid).get()
+ ]);
+
+ observations=observationSnap.docs.map(d=>({id:d.id,...d.data()}));
+ availability=availabilitySnap.docs.map(d=>({id:d.id,...d.data()}));
  $("login").classList.add("hidden");$("app").classList.remove("hidden");
  $("topright").innerHTML=`<span class="rolelabel">${currentRole==="admin"?"Administrator": "Coach workspace"}</span><div class="avatar">${currentRole==="admin"?"TD":initials(currentCoach.name)}</div><button class="btn ghost" onclick="logout()">Sign out</button>`;
  render();
@@ -63,8 +77,27 @@ async function loadWorkspace(){
 async function enterApp(event){event.preventDefault();try{await auth.signInWithEmailAndPassword($("loginEmail").value.trim(),$("loginPassword").value)}catch(error){console.error(error);if(auth.currentUser)await auth.signOut();toast(error.message.includes("does not yet")?error.message:authMessage(error.code))}}
 function authMessage(code){return ({"auth/invalid-credential":"Email or password is incorrect.","auth/user-not-found":"No account exists for this email.","auth/wrong-password":"Email or password is incorrect.","auth/too-many-requests":"Too many attempts. Please try again later.","auth/network-request-failed":"Network error. Check your internet connection.","permission-denied":"Firebase denied access. Please check the Firestore security rules."})[code]||"Sign-in failed. Please check your details and try again."}
 async function logout(){await auth.signOut();currentUser=null;currentRole=null;currentCoach=null;coaches=[];records=[];$("app").classList.add("hidden");$("login").classList.remove("hidden");$("loginPassword").value="";$("topright").innerHTML='<span class="rolelabel">Coach development platform</span><div class="avatar">CF</div>'}
-function nav(){const items=currentRole==="admin"?[["dashboard","Overview"],["coaches","Coach directory"],["reviews","Submissions"],["addcoach","Add a coach"]]:[["myprofile","My profile"],["newreview","New reflection"],["history","My reflections"],["targets","My development"]];$("sidebar").innerHTML='<div class="side-label">Workspace</div>'+items.map(([id,label])=>`<button class="navbtn ${view===id?"active":""}" onclick="view='${id}';render()">${label}</button>`).join("")+'<div class="side-label">Account</div><button class="navbtn" onclick="logout()">↗ Sign out</button>'}
-function render(){nav();let html="";if(view==="dashboard")html=dashboard();if(view==="coaches")html=coachList();if(view==="coachrecord")html=coachDevelopmentRecord();if(view==="reviews")html=reviews();if(view==="addcoach")html=addCoach();if(view==="myprofile")html=profile();if(view==="newreview")html=reviewForm();if(view==="history")html=history();if(view==="targets")html=targets();$("content").innerHTML=html}
+function nav(){const items=currentRole==="admin"?[["dashboard","Overview"],["coaches","Coach directory"],["reviews","Submissions"],["documents","Observation documents"],["availability","Availability / cover"],["addcoach","Add a coach"]]:[["myprofile","My profile"],["newreview","New reflection"],["history","My reflections"],["myobservations","My observations"],["availability","My availability"],["targets","My development"]];$("sidebar").innerHTML='<div class="side-label">Workspace</div>'+items.map(([id,label])=>`<button class="navbtn ${view===id?"active":""}" onclick="view='${id}';render()">${label}</button>`).join("")+'<div class="side-label">Account</div><button class="navbtn" onclick="logout()">↗ Sign out</button>'}
+async function render(){
+ nav();
+ let html="";
+ if(view==="dashboard")html=dashboard();
+ if(view==="coaches")html=coachList();
+ if(view==="coachrecord")html=coachDevelopmentRecord();
+ if(view==="reviews")html=reviews();
+ if(view==="addcoach")html=addCoach();
+ if(view==="myprofile")html=profile();
+ if(view==="newreview")html=reviewForm();
+ if(view==="history")html=history();
+ if(view==="targets")html=targets();
+ if(view==="documents")html=await documents();
+ if(view==="myobservations")html=await myObservations();
+ if(view==="availability")html=await availabilityPage();
+ $("content").innerHTML=html;
+}
+if(view==="documents")html=documents();
+if(view==="myobservations")html=myObservations();
+if(view==="availability")html=availabilityPage();
 function dashboard(){const awaiting=records.filter(r=>!r.feedbackComment).length,avg=records.length?(records.reduce((a,r)=>a+(Number(r.overall)||0),0)/records.length).toFixed(1):"—";return pageHead("Technical leadership","Good morning","Your coaching development overview.",'<button class="btn" onclick="view=\'addcoach\';render()">+ Add coach</button>')+`<div class="grid">${stat("Active coaches",coaches.filter(c=>c.status!=="Inactive").length,"Across all teams")}${stat("Reflections submitted",records.length,"Training and match reviews")}${stat("Awaiting review",awaiting,"Need administrator feedback")}${stat("Average self-rating",avg,"Out of 5")}</div><div class="columns"><section class="panel"><h2>Recent reflections</h2><p class="hint">Latest coach submissions across the platform</p>${records.slice(0,5).map(r=>`<div class="item"><div class="person"><div class="avatar">${initials(r.coachName)}</div><div><b>${esc(r.coachName)}</b><small>${esc(r.type)} · ${esc(r.date)}</small></div></div><span class="pill ${r.feedbackComment?"green":"amber"}">${r.feedbackComment?"Reviewed":"Awaiting review"}</span></div>`).join("")||'<div class="empty">No reflections yet. Coach submissions will appear here.</div>'}</section><section class="panel"><h2>Coach directory</h2><p class="hint">Your coaching workforce</p>${coaches.slice(0,5).map(c=>`<div class="item"><div class="person"><div class="avatar">${initials(c.name)}</div><div><button class=linkbtn" onclick="openCoachRecord('${c.id}')">${esc(c.name)}</button><small>${esc(c.team||"Team not set")} · ${esc(c.coachingRole||"Coach")}</small></div></div><span class="pill green">${esc(c.status||"Active")}</span></div>`).join("")||'<div class="empty">No coach profiles added yet.</div>'}<button class="btn secondary" style="width:100%;margin-top:12px" onclick="view='coaches';render()">View all coaches</button></section></div>`}
 function coachList(){return pageHead("People","Coach directory","Manage coach profiles linked to Firebase accounts.",'<button class="btn" onclick="view=\'addcoach\';render()">+ Add coach</button>')+`<section class="panel"><div class="row"><h2>${coaches.length} coaches</h2><span class="pill green">Firebase profiles</span></div><div style="overflow:auto"><table><thead><tr><th>Coach</th><th>Email</th><th>Team</th><th>Position</th><th>Status</th></tr></thead><tbody>${coaches.map(c=>`<tr><td><button class=linkbtn" onclick="openCoachRecord('${c.id}')">${esc(c.name)}</button></td><td>${esc(c.email||"—")}</td><td>${esc(c.team||"—")}</td><td>${esc(c.coachingRole||"Coach")}</td><td><span class="pill green">${esc(c.status||"Active")}</span></td></tr>`).join("")}</tbody></table></div></section>`}
 function openCoachRecord(id){selectedCoachID=id;view="coachrecord";render();}
@@ -108,9 +141,147 @@ function openCoachRecord(id){selectedCoachID=id;view="coachrecord";render();}
  </div>`).join("")||'<div class="empty">No reflections submitted yet.</div>'}
  </section>`;
 }
+function documents(){
+ return `
+ <div class="card">
+  <h2>Upload observation document</h2>
+  <p>Upload a PDF coaching observation for an individual coach.</p>
+  <label>Coach</label>
+  <select id="obCoach">
+   ${coaches.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join("")}
+  </select>
+  <label>Observation date</label>
+  <input id="obDate" type="date">
+  <label>Notes</label>
+  <textarea id="obNote" placeholder="Add feedback or context"></textarea>
+  <label>PDF document</label>
+  <input id="obFile" type="file" accept="application/pdf,.pdf">
+  <button onclick="uploadObservation()">Upload document</button>
+ </div>`;
+}
 
-function addCoach(){return pageHead("People","Add a coach","First create the coach's login in Firebase Authentication, then link that account here.")+`<div class="notice"><b>Important:</b> This form creates the Firestore coach profile only. Create the coach's Email/Password account in Firebase Console → Authentication → Users → Add user. Then copy the user's UID into this form. Never share passwords with administrators.</div><section class="panel"><form onsubmit="createCoach(event)"><div class="formgrid"><div class="field full"><label>Firebase Authentication UID</label><input id="cuid" required placeholder="Paste the coach's Firebase UID"></div><div class="field"><label>Full name</label><input id="cname" required placeholder="Coach name"></div><div class="field"><label>Email address</label><input id="cemail" type="email" required placeholder="coach@example.com"></div><div class="field"><label>Team / age group</label><input id="cteam" required placeholder="e.g. U14"></div><div class="field"><label>Coaching role</label><select id="crole"><option>Lead Coach</option><option>Assistant Coach</option><option>Goalkeeping Coach</option><option>Specialist Coach</option></select></div></div><div class="actions"><button class="btn secondary" type="button" onclick="view='coaches';render()">Cancel</button><button class="btn">Save coach profile</button></div></form></section>`}
+async function uploadObservation(){
+ const coachUid=$("obCoach").value;
+ const file=$("obFile").files[0];
+ const date=$("obDate").value;
+ const note=$("obNote").value.trim();
+
+ if(!coachUid||!file||!date){
+  alert("Please select a coach, date and PDF.");
+  return;
+ }
+ if(file.type!=="application/pdf"||file.size>10*1024*1024){
+  alert("Please upload a PDF no larger than 10MB.");
+  return;
+ }
+
+ try{
+  const coach=coaches.find(c=>c.id===coachUid);
+  const path="observations/"+coachUid+"/"+Date.now()+"_"+file.name;
+  const uploaded=await storage.ref(path).put(file);
+  const downloadURL=await uploaded.ref.getDownloadURL();
+
+  await db.collection("observations").add({
+   coachUid,
+   coachName:coach?.name||"Coach",
+   fileName:file.name,
+   storagePath:path,
+   downloadURL,
+   uploadedBy:currentUser.uid,
+   uploadedAt:firebase.firestore.FieldValue.serverTimestamp(),
+   observationDate:date,
+   note
+  });
+
+  alert("Observation document uploaded successfully.");
+  render();
+ }catch(error){
+  console.error(error);
+  alert("Upload failed: "+error.message);
+ }
+}
+function addCoach(){return pageHead("People","Add a coach","First create the coach's login in Firebase Authentication, then link that account here.")+`<div class="notice"><b>Important:</b> This form creates the Firestore coach profile only. Create the coach's Email/Password account in Firebase Console → Authentication → Users → Add user. Then copy the user's UID into this form. Never share passwords with administrators.</div><section class="panel"><form onsubmit="createCoach(event)"><div class="formgrid"><div class="field full"><label>Firebase Authentication UID</label><input id="cuid" required placeholder="Paste the coach's Firebase UID"></div><div class="field"><label>Full name</label><input id="cname" required placeholder="Coach name"></div><div class="field"><label>Email address</label><input id="cemail" type="email" required placeholder="coach@example.com"></div><div class="field"><label>Team / age group</label><input id="cteam" required placeholder="e.g. U14"></div><div class="field"><label>Coaching role</label><select id="crole"><option>Lead Coach</option><option>Assistant Coach</option></select>
 async function createCoach(e){e.preventDefault();const uid=$("cuid").value.trim();try{await db.collection("coaches").doc(uid).set({uid,name:$("cname").value.trim(),email:$("cemail").value.trim(),team:$("cteam").value.trim(),coachingRole:$("crole").value,role:"coach",status:"Active",createdAt:firebase.firestore.FieldValue.serverTimestamp()});toast("Coach profile saved");const snap=await db.collection("coaches").get();coaches=snap.docs.map(d=>({id:d.id,...d.data()}));view="coaches";render()}catch(err){console.error(err);toast("Could not save coach profile: "+err.message)}}
+ function availabilityPage(){
+ const isAdmin=currentRole==="admin";
+ const list=availability.filter(a=>isAdmin||a.coachUid===currentUser.uid);
+
+ return `
+ <div class="card">
+  <h2>${isAdmin?"Coach availability and cover":"My availability"}</h2>
+  ${!isAdmin?`
+   <label>Team</label>
+   <input id="avTeam" placeholder="e.g. U11">
+   <label>Session date</label>
+   <input id="avDate" type="date">
+   <label>Session</label>
+   <input id="avSession" placeholder="e.g. Saturday morning">
+   <label>Status</label>
+   <select id="avStatus">
+    <option value="available">Available</option>
+    <option value="cover-needed">Cover needed</option>
+   </select>
+   <button onclick="saveAvailability()">Save availability</button>
+  `:""}
+  <h3>${isAdmin?"Team availability":"My submitted availability"}</h3>
+  ${list.length?list.map(a=>`
+   <div class="card">
+    <strong>${esc(a.coachName||"Coach")}</strong>
+    <p>${esc(a.team||"")} — ${esc(a.sessionDate||"")} — ${esc(a.sessionLabel||"")}</p>
+    <p><strong>${a.status==="available"?"Available":"Cover needed"}</strong></p>
+   </div>
+  `).join(""):"<p>No availability submitted yet.</p>"}
+ </div>`;
+}
+
+async function saveAvailability(){
+ const team=$("avTeam").value.trim();
+ const sessionDate=$("avDate").value;
+ const sessionLabel=$("avSession").value.trim();
+ const status=$("avStatus").value;
+
+ if(!team||!sessionDate||!sessionLabel){
+  alert("Please complete all fields.");
+  return;
+ }
+
+ try{
+  await db.collection("availability").add({
+   coachUid:currentUser.uid,
+   coachName:currentCoach.name||currentUser.email,
+   team,
+   sessionDate,
+   sessionLabel,
+   status,
+   updatedAt:firebase.firestore.FieldValue.serverTimestamp()
+  });
+  alert("Availability saved.");
+  await loadWorkspace();
+ }catch(error){
+  alert("Could not save availability: "+error.message);
+ }
+}
+ async function myObservations(){
+ const snap=await db.collection("observations")
+  .where("coachUid","==",currentUser.uid)
+  .get();
+
+ const docs=snap.docs.map(d=>d.data())
+  .sort((a,b)=>(b.observationDate||"").localeCompare(a.observationDate||""));
+
+ return `
+ <div class="card">
+  <h2>My observation documents</h2>
+  ${docs.length?docs.map(d=>`
+   <div class="card">
+    <strong>${esc(d.fileName)}</strong>
+    <p>Observation date: ${esc(d.observationDate||"")}</p>
+    <p>${esc(d.note||"")}</p>
+    <a href="${esc(d.downloadURL)}" target="_blank" rel="noopener">View PDF</a>
+   </div>
+  `).join(""):`<p>No observation documents have been uploaded for you yet.</p>`}
+ </div>`;
+}
 function profile(){const c=currentCoach;const own=records;return pageHead("Coach workspace","My profile","Your coaching identity and development activity.")+`<section class="panel"><div class="person"><div class="avatar" style="width:54px;height:54px">${initials(c.name)}</div><div><h2 style="margin:0">${esc(c.name)}</h2><p class="hint" style="margin:3px 0">${esc(c.coachingRole||"Coach")} · ${esc(c.team||"Team not set")}</p><small>${esc(c.email||currentUser.email)}</small></div></div><div class="grid" style="margin-top:20px">${stat("Reflections",own.length,"Submitted")}${stat("Average rating",own.length?(own.reduce((a,r)=>a+(Number(r.overall)||0),0)/own.length).toFixed(1):"—","Out of 5")}</div><p class="sub">Your profile and reflections are available to you and authorised CoachForma administrators.</p></section>`}
 function rating(name){return `<div class="rating">${[1,2,3,4,5].map(n=>`<label><input type="radio" name="${name}" value="${n}" ${n===3?"checked":""}> ${n}</label>`).join("")}</div>`}
 function reviewForm(){return pageHead("Coach workspace","Weekly reflection","Record a training session or matchday review.")+`<div class="notice">Complete this reflection after each training session or match. Your Technical Director can review your submission and add feedback.</div><section class="panel"><form onsubmit="submitReview(event)"><div class="formgrid"><div class="field"><label>Activity type</label><select id="rtype"><option>Training session</option><option>Matchday</option></select></div><div class="field"><label>Date</label><input id="rdate" type="date" required value="${new Date().toISOString().slice(0,10)}"></div><div class="field full"><label>What were you aiming to achieve?</label><textarea id="aim" required></textarea></div><div class="field full"><label>What went well?</label><textarea id="went" required></textarea></div><div class="field full"><label>What would you change next time?</label><textarea id="change" required></textarea></div><div class="field full"><label>Player engagement (1–5)</label>${rating("engage")}</div><div class="field full"><label>Practice design and delivery (1–5)</label>${rating("design")}</div><div class="field full"><label>Communication and behaviours (1–5)</label>${rating("behave")}</div><div class="field full"><label>Decision-making and adaptability (1–5)</label>${rating("adapt")}</div><div class="field full"><label>Priority for the next session</label><textarea id="priority" required></textarea></div></div><div class="actions"><button class="btn">Submit reflection</button></div></form></section>`}
