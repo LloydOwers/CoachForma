@@ -68,15 +68,6 @@ async function loadWorkspace(){
 ]);
 observations=observationSnap.docs.map(d=>({id:d.id,...d.data()}));
 availability=availabilitySnap.docs.map(d=>({id:d.id,...d.data()}));
- currentRole==="admin"
-  ?db.collection("observations").get()
-  :db.collection("observations").where("coachUid","==",uid).get(),
- currentRole==="admin"
-  ?db.collection("availability").get()
-  :db.collection("availability").where("coachUid","==",uid).get()
-]);
-observations=observationSnap.docs.map(d=>({id:d.id,...d.data()}));
-availability=availabilitySnap.docs.map(d=>({id:d.id,...d.data()}));
  $("login").classList.add("hidden");$("app").classList.remove("hidden");
  $("topright").innerHTML=`<span class="rolelabel">${currentRole==="admin"?"Administrator": "Coach workspace"}</span><div class="avatar">${currentRole==="admin"?"TD":initials(currentCoach.name)}</div><button class="btn ghost" onclick="logout()">Sign out</button>`;
  render();
