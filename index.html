@@ -34,9 +34,6 @@ const firebaseConfig={
 firebase.initializeApp(firebaseConfig);
 const auth=firebase.auth(),db=firebase.firestore(),storage=firebase.storage();
 let observations=[],availability=[];
- <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-storage-compat.js"></script>
- const auth=firebase.auth(),db=firebase.firestore(),storage=firebase.storage();
-let observations=[],availability=[];
 let currentUser=null,currentRole=null,currentCoach=null,selectedCoachID=null,view="dashboard",coaches=[],records=[];
 const $=id=>document.getElementById(id);
 function toast(message){const el=document.createElement("div");el.className="toast";el.textContent=message;$("toastHost").appendChild(el);setTimeout(()=>el.remove(),2800)}
